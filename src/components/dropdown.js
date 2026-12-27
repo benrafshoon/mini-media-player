@@ -1,4 +1,4 @@
-import { LitElement, html, css } from 'lit';
+import { LitElement, html, css, nothing } from 'lit';
 
 import { ICON } from '../const';
 import sharedStyle from '../sharedStyle';
@@ -17,12 +17,15 @@ class MiniMediaPlayerDropdown extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
+    if (this.hasHaDropdown) return;
     this._handleDocumentClick = this.handleDocumentClick.bind(this);
     document.addEventListener('click', this._handleDocumentClick);
   }
 
   disconnectedCallback() {
-    document.removeEventListener('click', this._handleDocumentClick);
+    if (this._handleDocumentClick) {
+      document.removeEventListener('click', this._handleDocumentClick);
+    }
     super.disconnectedCallback();
   }
 
@@ -30,15 +33,34 @@ class MiniMediaPlayerDropdown extends LitElement {
     return this.items.map(item => item.id).indexOf(this.selected);
   }
 
-  get hasLegacyMenu() {
-    return Boolean(customElements.get('mwc-menu') && customElements.get('mwc-list-item'));
+  get hasHaDropdown() {
+    return Boolean(customElements.get('ha-dropdown') && customElements.get('ha-dropdown-item'));
   }
 
-  firstUpdated() {
-    if (!this.hasLegacyMenu) return;
-    const menu = this.shadowRoot.querySelector('#menu');
-    const button = this.shadowRoot.querySelector('#button');
-    menu.anchor = button;
+  renderTrigger(slotTrigger) {
+    const onClick = slotTrigger ? nothing : this.toggleMenu;
+    const slot = slotTrigger ? 'trigger' : nothing;
+    return this.icon ? html`
+      <ha-icon-button
+        slot=${slot}
+        class='mmp-dropdown__button icon'
+        .icon=${ICON.DROPDOWN}
+        @click=${onClick}>
+        <ha-icon .icon=${ICON.DROPDOWN}></ha-icon>
+      </ha-icon-button>
+    ` : html`
+      <mmp-button
+        slot=${slot}
+        class='mmp-dropdown__button'
+        @click=${onClick}>
+        <div>
+          <span class='mmp-dropdown__label ellipsis'>
+            ${this.selected || this.label}
+          </span>
+          <ha-icon class='mmp-dropdown__icon' .icon=${ICON.DROPDOWN}></ha-icon>
+        </div>
+      </mmp-button>
+    `;
   }
 
   render() {
@@ -47,86 +69,61 @@ class MiniMediaPlayerDropdown extends LitElement {
         class='mmp-dropdown'
         @click=${e => e.stopPropagation()}
         ?open=${this.isOpen}>
-        ${this.icon ? html`
-          <ha-icon-button
-            id='button'
-            class='mmp-dropdown__button icon'
-            .icon=${ICON.DROPDOWN}
-            @click=${this.toggleMenu}>
-            <ha-icon .icon=${ICON.DROPDOWN}></ha-icon>
-          </ha-icon-button>
+        ${this.hasHaDropdown ? html`
+          <ha-dropdown
+            placement='bottom-end'
+            ?scrollable=${this.items.length > 7}
+            @wa-show=${() => { this.isOpen = true; }}
+            @wa-hide=${() => { this.isOpen = false; }}
+            @wa-select=${this.onHaSelect}>
+            ${this.renderTrigger(true)}
+            ${this.items.map((item, index) => html`
+              <ha-dropdown-item
+                .value=${String(index)}
+                ?selected=${index === this.selectedIndex}>
+                ${item.icon ? html`<ha-icon slot='icon' .icon=${item.icon}></ha-icon>` : ''}
+                ${item.name ? html`<span class='mmp-dropdown__item__label'>${item.name}</span>` : ''}
+              </ha-dropdown-item>`)}
+          </ha-dropdown>
         ` : html`
-          <mmp-button id='button' class='mmp-dropdown__button' 
-            @click=${this.toggleMenu}>
-            <div>
-              <span class='mmp-dropdown__label ellipsis'>
-                ${this.selected || this.label}
-              </span>
-              <ha-icon class='mmp-dropdown__icon' .icon=${ICON.DROPDOWN}></ha-icon>
-            </div>
-          </mmp-button>
+          ${this.renderTrigger(false)}
+          <div class='mmp-dropdown__menu' ?open=${this.isOpen}>
+            ${this.items.map((item, index) => html`
+              <button
+                class='mmp-dropdown__item'
+                type='button'
+                ?selected=${index === this.selectedIndex}
+                @click=${e => this.onFallbackSelect(e, index)}>
+                ${item.icon ? html`<ha-icon .icon=${item.icon}></ha-icon>` : ''}
+                ${item.name ? html`<span class='mmp-dropdown__item__label'>${item.name}</span>` : ''}
+              </button>`)}
+          </div>
         `}
-        ${this.hasLegacyMenu
-          ? html`<mwc-menu
-              @closed=${this.handleClose}
-              @selected=${this.onChange}
-              activatable
-              id='menu'
-              corner='BOTTOM_RIGHT'
-              menuCorner='END'>
-              ${this.items.map(item => html`
-                <mwc-list-item value=${item.id || item.name}>
-                  ${item.icon ? html`<ha-icon .icon=${item.icon}></ha-icon>` : ''}
-                  ${item.name ? html`<span class='mmp-dropdown__item__label'>${item.name}</span>` : ''}
-                </mwc-list-item>`)}
-            </mwc-menu>`
-          : html`<div class='mmp-dropdown__menu' ?open=${this.isOpen}>
-              ${this.items.map((item, index) => html`
-                <button
-                  class='mmp-dropdown__item'
-                  type='button'
-                  ?selected=${index === this.selectedIndex}
-                  @click=${e => this.onFallbackSelect(e, index)}>
-                  ${item.icon ? html`<ha-icon .icon=${item.icon}></ha-icon>` : ''}
-                  ${item.name ? html`<span class='mmp-dropdown__item__label'>${item.name}</span>` : ''}
-                </button>`)}
-            </div>`}
       </div>
     `;
   }
 
-  onChange(e) {
-    const { index } = e.detail;
-    if (index !== this.selectedIndex && this.items[index]) {
-      this.dispatchEvent(new CustomEvent('change', {
-        detail: this.items[index],
-      }));
-    }
-  }
-
-  handleClose(e) {
-    e.stopPropagation();
-    this.isOpen = false;
-  }
-
-  toggleMenu() {
-    if (this.hasLegacyMenu) {
-      const menu = this.shadowRoot.querySelector('#menu');
-      menu.open = !menu.open;
-      this.isOpen = menu.open;
-    } else {
-      this.isOpen = !this.isOpen;
-    }
-  }
-
-  onFallbackSelect(e, index) {
-    e.stopPropagation();
+  selectIndex(index) {
     const item = this.items[index];
-    this.isOpen = false;
     if (!item || index === this.selectedIndex) return;
     this.dispatchEvent(new CustomEvent('change', {
       detail: item,
     }));
+  }
+
+  onHaSelect(e) {
+    e.stopPropagation();
+    this.selectIndex(Number(e.detail?.item?.value));
+  }
+
+  toggleMenu() {
+    this.isOpen = !this.isOpen;
+  }
+
+  onFallbackSelect(e, index) {
+    e.stopPropagation();
+    this.isOpen = false;
+    this.selectIndex(index);
   }
 
   handleDocumentClick(e) {
@@ -147,22 +144,23 @@ class MiniMediaPlayerDropdown extends LitElement {
         :host([faded]) {
           opacity: .75;
         }
-        :host[small] .mmp-dropdown__label {
-          max-width: 60px;
-          display: block;
-          position: relative;
-          width: auto;
-          text-transform: initial;
-        }
-        :host[full] .mmp-dropdown__label {
-          max-width: none;
-        }
         .mmp-dropdown {
           padding: 0;
           display: block;
           position: relative;
           min-width: 0;
           max-width: 100%;
+        }
+        ha-dropdown::part(menu) {
+          min-width: 140px;
+        }
+        ha-dropdown[scrollable]::part(menu) {
+          height: calc(var(--mmp-unit) * 5.8);
+        }
+        ha-dropdown-item {
+          min-height: calc(var(--mmp-unit) * 0.8);
+          max-width: 230px;
+          padding: 0.35em 0.75em;
         }
         .mmp-dropdown__menu {
           position: absolute;
@@ -203,6 +201,7 @@ class MiniMediaPlayerDropdown extends LitElement {
           background: rgba(127, 127, 127, 0.15);
         }
         .mmp-dropdown__item__label {
+          display: block;
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
@@ -238,9 +237,6 @@ class MiniMediaPlayerDropdown extends LitElement {
           display: block;
           min-width: 0;
           max-width: 100%;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
           text-align: left;
           text-transform: none;
         }
@@ -249,20 +245,10 @@ class MiniMediaPlayerDropdown extends LitElement {
           width: calc(var(--mmp-unit) * .6);
           min-width: calc(var(--mmp-unit) * .6);
         }
-        mwc-list-item > *:nth-child(2) {
-          margin-left: 4px;
-        }
-        .mmp-dropdown[open] mmp-button ha-icon {
+        .mmp-dropdown[open] mmp-button ha-icon,
+        .mmp-dropdown[open] .mmp-dropdown__button.icon ha-icon {
           color: var(--mmp-accent-color);
           transform: rotate(180deg);
-        }
-        .mmp-dropdown[open] mmp-icon-button {
-          color: var(--mmp-accent-color);
-          transform: rotate(180deg);
-        }
-        .mmp-dropdown[open] mmp-icon-button[focused] {
-          color: var(--mmp-text-color);
-          transform: rotate(0deg);
         }
       `,
     ];
