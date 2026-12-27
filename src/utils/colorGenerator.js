@@ -77,4 +77,4 @@ const colorGenerator = (colors) => {
 };
 
 Vibrant._pipeline.generator.register('default', colorGenerator);
-export default async (picture) => new Vibrant(picture, { colorCount: 16 }).getPalette();
+export default async (picture) => new Vibrant(picture, { colorCount: 16, maxDimension: 128 }).getPalette();

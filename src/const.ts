@@ -66,11 +66,12 @@ const UPDATE_PROPS = [
   'groupMgmtEntity',
   '_overflow',
   'break',
+  'initial',
   'thumbnail',
   'prevThumbnail',
+  '_fadeArtwork',
   'edit',
   'idle',
-  'cardHeight',
   'backgroundColor',
   'foregroundColor',
 ];

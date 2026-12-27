@@ -1,7 +1,6 @@
 import { MiniMediaPlayerConfiguration } from './config/types';
 import { PROGRESS_PROPS, MEDIA_DURATION_PROP, MEDIA_INFO, PLATFORM, REPEAT_STATE } from './const';
 import { HomeAssistant, MediaPlayerEntity, MediaPlayerEntityAttributes, MediaPlayerEntityState } from './types';
-import arrayBufferToBase64 from './utils/misc';
 import { computeEntityName } from './entity-name';
 
 export interface MediaPlayerMedia {
@@ -156,7 +155,8 @@ export default class MediaPlayerObject {
   }
 
   get picture(): string | undefined {
-    return this._attr.entity_picture_local || this._attr.entity_picture;
+    if (this._attr.entity_picture_local) return this.hass.hassUrl(this._attr.entity_picture_local);
+    return this._attr.entity_picture;
   }
 
   get hasArtwork(): boolean {
@@ -239,20 +239,6 @@ export default class MediaPlayerObject {
 
   get supportsMaster(): boolean {
     return this.platform !== PLATFORM.SQUEEZEBOX && this.config.speaker_group.supports_master;
-  }
-
-  async fetchArtwork(): Promise<string | false> {
-    const url = this._attr.entity_picture_local ? this.hass.hassUrl(this.picture) : this.picture;
-
-    try {
-      const res = await fetch(new Request(url));
-      const buffer = await res.arrayBuffer();
-      const image64 = arrayBufferToBase64(buffer);
-      const imageType = res.headers.get('Content-Type') || 'image/jpeg';
-      return `url(data:${imageType};base64,${image64})`;
-    } catch (error) {
-      return false;
-    }
   }
 
   // eslint-disable-next-line  @typescript-eslint/no-explicit-any

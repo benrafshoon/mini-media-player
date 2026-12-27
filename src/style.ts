@@ -115,10 +115,6 @@ const style = css`
     transition: padding-top 0.5s cubic-bezier(0.21, 0.61, 0.35, 1);
     will-change: padding-top;
   }
-  ha-card.--initial .entity__artwork,
-  ha-card.--initial .entity__icon {
-    animation-duration: 0.001s;
-  }
   ha-card.--initial:before,
   ha-card.--initial .mmp-player {
     transition: none;
@@ -135,6 +131,7 @@ const style = css`
   }
   .mmp__bg {
     background: var(--ha-card-background, var(--card-background-color, var(--paper-card-background-color, white)));
+    container-type: size;
     position: absolute;
     top: 0;
     right: 0;
@@ -152,9 +149,9 @@ const style = css`
   }
   ha-card[artwork='material'].--has-artwork .cover {
     height: 100%;
+    width: 100cqh;
     right: 0;
     left: unset;
-    animation: fade-in 4s cubic-bezier(0.21, 0.61, 0.35, 1) !important;
   }
   ha-card[artwork='material'].--has-artwork .cover.--prev {
     animation: fade-in 1s linear reverse forwards !important;
@@ -188,7 +185,7 @@ const style = css`
     right: 0;
     bottom: 0;
     left: 0;
-    transition: opacity 0.75s linear, width 0.05s cubic-bezier(0.21, 0.61, 0.35, 1);
+    transition: opacity 0.75s linear;
     will-change: opacity;
   }
   .cover:before {
@@ -196,12 +193,14 @@ const style = css`
     background: var(--mmp-overlay-color);
   }
   .cover {
-    animation: fade-in 0.5s cubic-bezier(0.21, 0.61, 0.35, 1);
     background-size: cover;
     background-repeat: no-repeat;
     background-position: center center;
     border-radius: var(--mmp-border-radius, 0);
     overflow: hidden;
+  }
+  .cover.--fade-in {
+    animation: fade-in 0.5s cubic-bezier(0.21, 0.61, 0.35, 1);
   }
   .cover.--prev {
     animation: fade-in 0.5s linear reverse forwards;
@@ -273,9 +272,11 @@ const style = css`
   .entity__icon[color] {
     color: var(--mmp-icon-active-color);
   }
+  .entity__artwork.--fade-in {
+    animation: fade-in 0.25s ease-out;
+  }
   .entity__artwork,
   .entity__icon {
-    animation: fade-in 0.25s ease-out;
     background-position: center center;
     background-repeat: no-repeat;
     background-size: cover;

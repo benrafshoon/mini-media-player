@@ -21,7 +21,7 @@ import { computeEntityName, entityNamesChanged } from './entity-name';
 import style from './style';
 import sharedStyle from './sharedStyle';
 import handleClick from './utils/handleClick';
-import colorsFromPicture from './utils/colorGenerator';
+import { getCachedArtwork, fetchAndCacheArtwork, extractAndCacheColors } from './utils/artworkCache';
 
 import './ensureComponents';
 
@@ -72,12 +72,10 @@ class MiniMediaPlayer extends LitElement {
 
   @state() private _overflow?: number;
   @state() private initial = true;
-  @state() private picture?: string = undefined;
   @state() private thumbnail = '';
   @state() private prevThumbnail = '';
   @state() private edit = false;
   @state() private rtl = false;
-  @state() private cardHeight = 0;
   @state() private foregroundColor = '';
   @state() private backgroundColor = '';
 
@@ -92,6 +90,11 @@ class MiniMediaPlayer extends LitElement {
   @state() private _resizeEntry?: ResizeObserverEntry;
   @state() private _resizeTimer?: NodeJS.Timeout;
   @state() private _idleTracker?: NodeJS.Timeout;
+  private _ro?: ResizeObserver;
+  private _initialTimer?: NodeJS.Timeout;
+  private _prevThumbnailTimer?: NodeJS.Timeout;
+  private _artworkKey?: string;
+  @state() private _fadeArtwork = false;
 
   public static async getConfigElement() {
     await import('./editor');
@@ -121,18 +124,45 @@ class MiniMediaPlayer extends LitElement {
   protected shouldUpdate(changedProps: PropertyValues): boolean {
     if (this.break === undefined) this.computeRect(this);
     if (changedProps.has('prevThumbnail') && this.prevThumbnail) {
-      setTimeout(() => {
+      if (this._prevThumbnailTimer) clearTimeout(this._prevThumbnailTimer);
+      this._prevThumbnailTimer = setTimeout(() => {
         this.prevThumbnail = '';
+        this._prevThumbnailTimer = undefined;
       }, 1000);
-    }
-    if (changedProps.has('player') && this.shouldExtractColors()) {
-      this.setColors();
     }
     return UPDATE_PROPS.some((prop) => changedProps.has(prop)) && Boolean(this.player);
   }
 
-  protected firstUpdated() {
-    const ro = new ResizeObserver((entries: ResizeObserverEntry[]) => {
+  protected willUpdate(changedProps: PropertyValues): void {
+    if (this.player && (changedProps.has('player') || changedProps.has('config'))) {
+      this.syncArtwork();
+    }
+  }
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    if (this.hasUpdated && !this._ro) {
+      this.connectResizeObserver();
+    }
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    if (this._ro) {
+      this._ro.disconnect();
+      this._ro = undefined;
+    }
+    [this._resizeTimer, this._initialTimer, this._prevThumbnailTimer, this._idleTracker].forEach((timer) => {
+      if (timer) clearTimeout(timer);
+    });
+    this._resizeTimer = undefined;
+    this._initialTimer = undefined;
+    this._prevThumbnailTimer = undefined;
+    this._idleTracker = undefined;
+  }
+
+  private connectResizeObserver(): void {
+    this._ro = new ResizeObserver((entries: ResizeObserverEntry[]) => {
       entries.forEach((entry) => {
         window.requestAnimationFrame(() => {
           if (this.config.info === 'scroll') this.computeOverflow();
@@ -142,7 +172,6 @@ class MiniMediaPlayer extends LitElement {
               this._resizeTimer = undefined;
               if (this._resizeEntry) {
                 this.computeRect(this._resizeEntry);
-                this.measureCard();
               }
             }, 250);
           }
@@ -150,9 +179,17 @@ class MiniMediaPlayer extends LitElement {
         });
       });
     });
-    ro.observe(this);
+    this._ro.observe(this);
+  }
 
-    setTimeout(() => (this.initial = false), 250);
+  protected firstUpdated() {
+    this.computeRect(this);
+    this.connectResizeObserver();
+
+    this._initialTimer = setTimeout(() => {
+      this.initial = false;
+      this._initialTimer = undefined;
+    }, 250);
     this.edit = this.config.speaker_group.expanded || false;
   }
 
@@ -164,8 +201,6 @@ class MiniMediaPlayer extends LitElement {
   }
 
   render({ config } = this): TemplateResult | void {
-    this.computeArtwork();
-
     return html`
       <ha-card
         class=${this.computeClasses()}
@@ -243,20 +278,26 @@ class MiniMediaPlayer extends LitElement {
     });
   }
 
+  private clearFadeArtwork(): void {
+    if (this._fadeArtwork) this._fadeArtwork = false;
+  }
+
   renderArtwork(): TemplateResult | undefined {
     if (!this.thumbnail || this.config.artwork === 'default') return;
 
     const artworkStyle = {
       backgroundImage: this.thumbnail,
       backgroundColor: this.backgroundColor || '',
-      width: this.config.artwork === 'material' && this.player.isActive ? `${this.cardHeight}px` : '100%',
     };
     const artworkPrevStyle = {
       backgroundImage: this.prevThumbnail,
-      width: this.config.artwork === 'material' ? `${this.cardHeight}px` : '',
     };
 
-    return html` <div class="cover" style=${styleMap(artworkStyle)}></div>
+    return html` <div
+        class=${classMap({ cover: true, '--fade-in': this._fadeArtwork })}
+        style=${styleMap(artworkStyle)}
+        @animationend=${this.clearFadeArtwork}
+      ></div>
       ${this.prevThumbnail && html` <div class="cover --prev" style=${styleMap(artworkPrevStyle)}></div> `}`;
   }
 
@@ -268,7 +309,7 @@ class MiniMediaPlayer extends LitElement {
     const gradientStyle = {
       backgroundImage: `linear-gradient(to left,
         transparent 0,
-        ${background} ${this.cardHeight}px,
+        ${background} 100cqh,
         ${background} 100%)`,
     };
 
@@ -292,10 +333,11 @@ class MiniMediaPlayer extends LitElement {
     if (this.config.hide.icon) return;
     if (this.player.isActive && this.thumbnail && this.config.artwork === 'default') {
       return html` <div
-        class="entity__artwork"
-        style="background-image: ${this.thumbnail};"
+        class=${classMap({ entity__artwork: true, '--fade-in': this._fadeArtwork })}
+        style=${styleMap({ backgroundImage: this.thumbnail })}
         ?border=${!this.config.hide.artwork_border}
         state=${this.player.state}
+        @animationend=${this.clearFadeArtwork}
       >
         ${' '}
       </div>`;
@@ -374,25 +416,53 @@ class MiniMediaPlayer extends LitElement {
     });
   }
 
-  async computeArtwork(): Promise<void> {
+  private syncArtwork(): void {
     const { picture, hasArtwork } = this.player;
-    if (hasArtwork && picture !== this.picture) {
-      this.picture = picture;
-      const artwork = await this.player.fetchArtwork();
-      if (this.thumbnail) {
-        this.prevThumbnail = this.thumbnail;
-      }
-      this.thumbnail = artwork || `url(${picture})`;
-    }
-  }
+    const needsColors = this.shouldExtractColors();
 
-  measureCard(): void {
-    const card = this.shadowRoot?.querySelector('ha-card') as HTMLElement | undefined;
-    if (!card) {
+    if (!picture) {
+      this._artworkKey = undefined;
+      this._fadeArtwork = false;
+      this.thumbnail = '';
+      this.foregroundColor = '';
+      this.backgroundColor = '';
       return;
     }
 
-    this.cardHeight = card.offsetHeight;
+    if (!hasArtwork) {
+      if (!needsColors) {
+        this.foregroundColor = '';
+        this.backgroundColor = '';
+      }
+      return;
+    }
+
+    const targetKey = `${picture}|${needsColors ? 1 : 0}`;
+    if (this._artworkKey === targetKey) return;
+    this._artworkKey = targetKey;
+
+    const cached = getCachedArtwork(picture);
+    if (cached && (!needsColors || cached.colors)) {
+      this.applyArtworkResult(cached.url, needsColors ? cached.colors : undefined, false);
+      return;
+    }
+
+    void (async () => {
+      const entry = cached || (await fetchAndCacheArtwork(picture));
+      const colors = needsColors ? await extractAndCacheColors(picture, entry) : undefined;
+      if (this._artworkKey !== targetKey) return;
+      this.applyArtworkResult(entry.url, colors, !this.thumbnail);
+    })();
+  }
+
+  private applyArtworkResult(artworkUrl: string, colors: [string, string] | undefined, fadeIn: boolean): void {
+    const nextThumbnail = `url(${artworkUrl})`;
+    if (this.thumbnail && this.thumbnail !== nextThumbnail) {
+      this.prevThumbnail = this.thumbnail;
+    }
+    this._fadeArtwork = fadeIn;
+    this.thumbnail = nextThumbnail;
+    [this.foregroundColor, this.backgroundColor] = colors || ['', ''];
   }
 
   computeOverflow(): void {
@@ -448,25 +518,6 @@ class MiniMediaPlayer extends LitElement {
     if (this.config.artwork === 'material') return true;
     if (!this.config.adaptive_color) return false;
     return ['cover', 'full-cover', 'full-cover-fit'].includes(this.config.artwork);
-  }
-
-  async setColors(): Promise<void> {
-    if (this.player.picture === this.picture) return;
-
-    if (!this.player.picture) {
-      this.foregroundColor = '';
-      this.backgroundColor = '';
-      return;
-    }
-
-    try {
-      [this.foregroundColor, this.backgroundColor] = await colorsFromPicture(this.player.picture);
-    } catch (err) {
-      // eslint-disable-next-line no-console
-      console.error('Error getting Image Colors', err);
-      this.foregroundColor = '';
-      this.backgroundColor = '';
-    }
   }
 }
 
