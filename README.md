@@ -245,7 +245,7 @@ See [card with media shortcuts](#card-with-media-shortcuts) for example usage.
 | next | boolean | false | The "next" playback control button.
 | play_pause | boolean | false | The play/pause button in media playback controls.
 | play_stop | boolean | true | The play/stop button in media playback controls.
-| jump | boolean | true | The jump backwards/forwards buttons (entity needs to support progress).
+| jump | boolean | true | The jump backwards/forwards buttons (entity needs to support seeking and expose media position).
 | volume | boolean | false | The volume controls.
 | volume_level | boolean | true | The current volume level in percentage.
 | mute | boolean | false | The mute button.

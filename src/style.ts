@@ -90,12 +90,10 @@ const style = css`
   ha-card.--group {
     box-shadow: none;
     border: none;
-    --mmp-progress-height: var(--mini-media-player-progress-height, 4px);
-    --mmp-border-radius: 0px
-  }
-  ha-card.--group.--has-artwork {
     margin: 0 -16px;
     width: auto;
+    --mmp-progress-height: var(--mini-media-player-progress-height, 4px);
+    --mmp-border-radius: 0px;
   }
   ha-card.--more-info {
     cursor: pointer;
@@ -147,54 +145,59 @@ const style = css`
     transform: translateZ(0);
     opacity: var(--mmp-bg-opacity);
   }
-  ha-card[artwork='material'].--has-artwork .mmp__bg,
-  ha-card[artwork*='cover'].--has-artwork .mmp__bg {
-    opacity: var(--mmp-artwork-opacity);
-    background: transparent;
+  .mmp__artwork {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    transition: opacity 0.5s cubic-bezier(0.21, 0.61, 0.35, 1);
+    will-change: opacity;
   }
-  ha-card[artwork='material'].--has-artwork .cover {
+  ha-card.--has-artwork .mmp__artwork {
+    opacity: var(--mmp-artwork-opacity);
+  }
+  .mmp__artwork.--fade-in {
+    animation: fade-in 0.5s cubic-bezier(0.21, 0.61, 0.35, 1);
+  }
+  .mmp__artwork__layer {
+    position: absolute;
+    inset: 0;
+  }
+  .mmp__artwork__layer.--prev {
+    animation: fade-in 0.5s linear reverse forwards;
+  }
+  ha-card[artwork='material'] .mmp__artwork .cover {
     height: 100%;
     width: 100cqh;
     right: 0;
     left: unset;
   }
-  ha-card[artwork='material'].--has-artwork .cover.--prev {
-    animation: fade-in 1s linear reverse forwards !important;
-  }
-  ha-card[artwork='material'].--has-artwork .cover-gradient {
-    position: absolute;
-    height: 100%;
-    right: 0;
-    left: 0;
-    opacity: 1;
+  ha-card[artwork='material'] .mmp__artwork__layer.--prev {
+    animation: fade-in 1s linear reverse forwards;
   }
   ha-card.--group .mmp__bg {
     background: transparent;
   }
-  ha-card.--inactive .cover {
-    opacity: 0;
-  }
-  ha-card.--inactive .cover.--bg {
-    opacity: 1;
-  }
   .cover-gradient {
-    transition: opacity 0.45s linear;
-    opacity: 0;
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 100%;
+    -webkit-mask-image: linear-gradient(to left, transparent 0, black 100cqh, black 100%);
+    mask-image: linear-gradient(to left, transparent 0, black 100cqh, black 100%);
   }
   .cover,
   .cover:before {
     display: block;
-    opacity: 0;
     position: absolute;
     top: 0;
     right: 0;
     bottom: 0;
     left: 0;
-    transition: opacity 0.75s linear;
-    will-change: opacity;
   }
   .cover:before {
     content: '';
+    opacity: 0;
     background: var(--mmp-overlay-color);
   }
   .cover {
@@ -204,32 +207,13 @@ const style = css`
     border-radius: var(--mmp-border-radius, 0);
     overflow: hidden;
   }
-  .cover.--fade-in {
-    animation: fade-in 0.5s cubic-bezier(0.21, 0.61, 0.35, 1);
-  }
-  .cover.--prev {
-    animation: fade-in 0.5s linear reverse forwards;
-  }
-  .cover.--bg {
-    opacity: 1;
-  }
   ha-card[artwork*='full-cover'].--has-artwork .mmp-player {
     background: linear-gradient(to top, var(--mmp-overlay-color) var(--mmp-overlay-color-stop), transparent 100%);
   }
-  ha-card.--has-artwork .cover,
-  ha-card.--has-artwork[artwork='cover'] .cover:before {
+  ha-card[artwork='cover'] .mmp__artwork .cover:before {
     opacity: 0.999;
   }
-  ha-card[artwork='default'] .cover {
-    display: none;
-  }
-  ha-card.--bg .cover {
-    display: block;
-  }
-  ha-card[artwork='material'].--has-artwork .cover {
-    background-size: cover;
-  }
-  ha-card[artwork='full-cover-fit'].--has-artwork .cover {
+  ha-card[artwork='full-cover-fit'] .mmp__artwork .cover {
     background-color: black;
     background-size: contain;
   }
@@ -241,12 +225,6 @@ const style = css`
     transition: padding 0.25s ease-out;
     width: 100%;
     will-change: padding;
-  }
-  ha-card.--group .mmp-player {
-    padding: 2px 0;
-  }
-  ha-card.--group.--has-artwork .mmp-player {
-    padding: 16px;
   }
   .flex {
     display: flex;
@@ -281,8 +259,20 @@ const style = css`
   .entity__icon[color] {
     color: var(--mmp-icon-active-color);
   }
+  .entity__artwork {
+    overflow: hidden;
+  }
   .entity__artwork.--fade-in {
     animation: fade-in 0.25s ease-out;
+  }
+  .entity__artwork__prev {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background-position: center center;
+    background-repeat: no-repeat;
+    background-size: cover;
+    animation: fade-in 0.5s linear reverse forwards;
   }
   .entity__artwork,
   .entity__icon {
@@ -449,7 +439,7 @@ const style = css`
     padding: 16px;
   }
   ha-card.--inactive.--group .mmp-player {
-    padding: 0;
+    padding: 0 16px;
   }
   .mmp-player div:empty {
     display: none;

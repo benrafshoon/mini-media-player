@@ -179,6 +179,20 @@ export default class MediaPlayerObject {
     return !this.config.hide.progress && !this.idle && PROGRESS_PROPS.every((prop) => prop in this._attr) && (this._attr[MEDIA_DURATION_PROP] ?? -1) > -1;
   }
 
+  get supportsSeek(): boolean {
+    return !!this._attr.supported_features && (this._attr.supported_features | 2) === this._attr.supported_features;
+  }
+
+  get canJump(): boolean {
+    return (
+      !this.idle &&
+      (this.isPlaying || this.isPaused) &&
+      this.supportsSeek &&
+      this._attr.media_position != null &&
+      this._attr.media_position_updated_at != null
+    );
+  }
+
   get supportsPrev(): boolean {
     return !!this._attr.supported_features && (this._attr.supported_features | 16) === this._attr.supported_features;
   }
@@ -342,8 +356,9 @@ export default class MediaPlayerObject {
   }
 
   jump(e: MouseEvent, amount: number): void {
-    const newPosition = this.progress + amount;
-    const clampedNewPosition = Math.min(Math.max(newPosition, 0), Number(this.mediaDuration) || newPosition);
+    const newPosition = Math.max(this.progress + amount, 0);
+    const duration = Number(this.mediaDuration);
+    const clampedNewPosition = duration > 0 ? Math.min(newPosition, duration) : newPosition;
     this.callService(e, 'media_seek', { seek_position: clampedNewPosition });
   }
 

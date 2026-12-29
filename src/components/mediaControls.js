@@ -240,7 +240,7 @@ class MiniMediaPlayerMediaControls extends LitElement {
 
   renderJumpForwardButton() {
     const hidden = this.config.hide.jump;
-    if (hidden || !this.player.hasProgress) return html``;
+    if (hidden || !this.player.canJump) return html``;
     return html`
       <ha-icon-button
         @click=${e => this.player.jump(e, this.jumpAmount)}
@@ -252,7 +252,7 @@ class MiniMediaPlayerMediaControls extends LitElement {
 
   renderJumpBackwardButton() {
     const hidden = this.config.hide.jump;
-    if (hidden || !this.player.hasProgress) return html``;
+    if (hidden || !this.player.canJump) return html``;
     return html`
       <ha-icon-button
         @click=${e => this.player.jump(e, -this.jumpAmount)}

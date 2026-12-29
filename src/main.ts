@@ -10,6 +10,7 @@ import {
 import { property, state, customElement } from 'lit/decorators.js';
 import { classMap } from 'lit/directives/class-map';
 import { styleMap } from 'lit/directives/style-map';
+import { keyed } from 'lit/directives/keyed';
 import type { DirectiveResult } from 'lit/directive.js';
 import type { StyleMapDirective } from 'lit/directives/style-map.js';
 
@@ -92,8 +93,14 @@ class MiniMediaPlayer extends LitElement {
   @state() private _idleTracker?: NodeJS.Timeout;
   private _ro?: ResizeObserver;
   private _initialTimer?: NodeJS.Timeout;
+  private _fadeArtworkTimer?: NodeJS.Timeout;
   private _prevThumbnailTimer?: NodeJS.Timeout;
+  private _clearArtworkTimer?: NodeJS.Timeout;
+  private _overflowRaf?: number;
   private _artworkKey?: string;
+  private prevBackgroundColor = '';
+  private _prevArtworkSeq = 0;
+  private _wasHasArtwork = false;
   @state() private _fadeArtwork = false;
 
   public static async getConfigElement() {
@@ -123,13 +130,6 @@ class MiniMediaPlayer extends LitElement {
 
   protected shouldUpdate(changedProps: PropertyValues): boolean {
     if (this.break === undefined) this.computeRect(this);
-    if (changedProps.has('prevThumbnail') && this.prevThumbnail) {
-      if (this._prevThumbnailTimer) clearTimeout(this._prevThumbnailTimer);
-      this._prevThumbnailTimer = setTimeout(() => {
-        this.prevThumbnail = '';
-        this._prevThumbnailTimer = undefined;
-      }, 1000);
-    }
     return UPDATE_PROPS.some((prop) => changedProps.has(prop)) && Boolean(this.player);
   }
 
@@ -152,12 +152,25 @@ class MiniMediaPlayer extends LitElement {
       this._ro.disconnect();
       this._ro = undefined;
     }
-    [this._resizeTimer, this._initialTimer, this._prevThumbnailTimer, this._idleTracker].forEach((timer) => {
+    [
+      this._resizeTimer,
+      this._initialTimer,
+      this._fadeArtworkTimer,
+      this._prevThumbnailTimer,
+      this._clearArtworkTimer,
+      this._idleTracker,
+    ].forEach((timer) => {
       if (timer) clearTimeout(timer);
     });
+    if (this._overflowRaf !== undefined) {
+      window.cancelAnimationFrame(this._overflowRaf);
+      this._overflowRaf = undefined;
+    }
     this._resizeTimer = undefined;
     this._initialTimer = undefined;
+    this._fadeArtworkTimer = undefined;
     this._prevThumbnailTimer = undefined;
+    this._clearArtworkTimer = undefined;
     this._idleTracker = undefined;
   }
 
@@ -194,10 +207,14 @@ class MiniMediaPlayer extends LitElement {
   }
 
   protected updated() {
-    if (this.config.info === 'scroll')
-      setTimeout(() => {
+    if (this.config.info === 'scroll') {
+      this.computeOverflow();
+      if (this._overflowRaf !== undefined) window.cancelAnimationFrame(this._overflowRaf);
+      this._overflowRaf = window.requestAnimationFrame(() => {
+        this._overflowRaf = undefined;
         this.computeOverflow();
-      }, 10);
+      });
+    }
   }
 
   render({ config } = this): TemplateResult | void {
@@ -209,7 +226,7 @@ class MiniMediaPlayer extends LitElement {
         artwork=${config.artwork}
         content=${this.player.content}
       >
-        <div class="mmp__bg">${this.renderBackground()} ${this.renderArtwork()} ${this.renderGradient()}</div>
+        <div class="mmp__bg">${this.renderBackground()} ${this.renderArtworkLayer()}</div>
         <div class="mmp-player">
           <div class="mmp-player__core flex" ?inactive=${this.player.idle}>
             ${this.renderIcon()}
@@ -278,42 +295,119 @@ class MiniMediaPlayer extends LitElement {
     });
   }
 
-  private clearFadeArtwork(): void {
+  private clearFadeArtwork(e?: Event): void {
+    if (e && e.target !== e.currentTarget) return;
+    if (this._fadeArtworkTimer) {
+      clearTimeout(this._fadeArtworkTimer);
+      this._fadeArtworkTimer = undefined;
+    }
     if (this._fadeArtwork) this._fadeArtwork = false;
   }
 
-  renderArtwork(): TemplateResult | undefined {
-    if (!this.thumbnail || this.config.artwork === 'default') return;
-
-    const artworkStyle = {
-      backgroundImage: this.thumbnail,
-      backgroundColor: this.backgroundColor || '',
-    };
-    const artworkPrevStyle = {
-      backgroundImage: this.prevThumbnail,
-    };
-
-    return html` <div
-        class=${classMap({ cover: true, '--fade-in': this._fadeArtwork })}
-        style=${styleMap(artworkStyle)}
-        @animationend=${this.clearFadeArtwork}
-      ></div>
-      ${this.prevThumbnail && html` <div class="cover --prev" style=${styleMap(artworkPrevStyle)}></div> `}`;
+  private setFadeArtwork(fadeIn: boolean): void {
+    this.clearFadeArtwork();
+    if (!fadeIn) return;
+    this._fadeArtwork = true;
+    const delay = this.config.artwork === 'default' ? 350 : 600;
+    this._fadeArtworkTimer = setTimeout(() => {
+      this.clearFadeArtwork();
+    }, delay);
   }
 
-  renderGradient(): TemplateResult | undefined {
+  private clearPrevThumbnail(seq?: number): void {
+    if (seq !== undefined && seq !== this._prevArtworkSeq) return;
+    if (this._prevThumbnailTimer) {
+      clearTimeout(this._prevThumbnailTimer);
+      this._prevThumbnailTimer = undefined;
+    }
+    if (this.prevThumbnail) {
+      this.prevThumbnail = '';
+      this.prevBackgroundColor = '';
+    }
+  }
+
+  private schedulePrevThumbnailClear(): void {
+    if (this._prevThumbnailTimer) clearTimeout(this._prevThumbnailTimer);
+    const delay = this.config.artwork === 'material' ? 1100 : 600;
+    const seq = this._prevArtworkSeq;
+    this._prevThumbnailTimer = setTimeout(() => {
+      this.clearPrevThumbnail(seq);
+    }, delay);
+  }
+
+  private cancelClearArtwork(): void {
+    if (this._clearArtworkTimer) {
+      clearTimeout(this._clearArtworkTimer);
+      this._clearArtworkTimer = undefined;
+    }
+  }
+
+  private clearArtworkNow(): void {
+    this.cancelClearArtwork();
+    this.thumbnail = '';
+    this.backgroundColor = '';
+  }
+
+  private scheduleClearArtwork(): void {
+    this.cancelClearArtwork();
+    this._clearArtworkTimer = setTimeout(() => {
+      this._clearArtworkTimer = undefined;
+      if (!this.player?.hasArtwork) this.clearArtworkNow();
+    }, 600);
+  }
+
+  private handleArtworkTransitionEnd(e: TransitionEvent): void {
+    if (e.target !== e.currentTarget || e.propertyName !== 'opacity') return;
+    if (!this.player?.hasArtwork && this._clearArtworkTimer) {
+      this.clearArtworkNow();
+    }
+  }
+
+  renderArtworkLayer(): TemplateResult | undefined {
+    if (!this.thumbnail || this.config.artwork === 'default') return;
+    const prevSeq = this._prevArtworkSeq;
+
+    return html`<div
+      class=${classMap({ mmp__artwork: true, '--fade-in': this._fadeArtwork })}
+      @animationend=${this.clearFadeArtwork}
+      @transitionend=${this.handleArtworkTransitionEnd}
+    >
+      <div class="mmp__artwork__layer">
+        ${this.renderCover(this.thumbnail, this.backgroundColor)}
+        ${this.renderGradient(this.backgroundColor)}
+      </div>
+      ${this.prevThumbnail
+        ? keyed(
+            prevSeq,
+            html`<div
+              class="mmp__artwork__layer --prev"
+              @animationend=${(e: AnimationEvent) => {
+                e.stopPropagation();
+                this.clearPrevThumbnail(prevSeq);
+              }}
+            >
+              ${this.renderCover(this.prevThumbnail, this.prevBackgroundColor)}
+              ${this.renderGradient(this.prevBackgroundColor)}
+            </div>`,
+          )
+        : ''}
+    </div>`;
+  }
+
+  renderCover(thumbnail: string, backgroundColor: string): TemplateResult {
+    return html`<div
+      class="cover"
+      style=${styleMap({ backgroundImage: thumbnail, backgroundColor: backgroundColor || '' })}
+    ></div>`;
+  }
+
+  renderGradient(backgroundColor: string): TemplateResult | undefined {
     if (this.config.artwork !== 'material') return;
 
-    const background = this.backgroundColor
+    const background = backgroundColor
       || 'var(--ha-card-background, var(--card-background-color, var(--paper-card-background-color, white)))';
-    const gradientStyle = {
-      backgroundImage: `linear-gradient(to left,
-        transparent 0,
-        ${background} 100cqh,
-        ${background} 100%)`,
-    };
 
-    return html`<div class="cover-gradient" style=${styleMap(gradientStyle)}></div>`;
+    return html`<div class="cover-gradient" style=${styleMap({ backgroundColor: background })}></div>`;
   }
 
   renderBackground(): TemplateResult | undefined {
@@ -331,7 +425,8 @@ class MiniMediaPlayer extends LitElement {
 
   renderIcon(): TemplateResult | undefined {
     if (this.config.hide.icon) return;
-    if (this.player.isActive && this.thumbnail && this.config.artwork === 'default') {
+    if (this.player.hasArtwork && this.thumbnail && this.config.artwork === 'default') {
+      const prevSeq = this._prevArtworkSeq;
       return html` <div
         class=${classMap({ entity__artwork: true, '--fade-in': this._fadeArtwork })}
         style=${styleMap({ backgroundImage: this.thumbnail })}
@@ -339,7 +434,21 @@ class MiniMediaPlayer extends LitElement {
         state=${this.player.state}
         @animationend=${this.clearFadeArtwork}
       >
-        ${' '}
+        ${this.prevThumbnail
+          ? keyed(
+              prevSeq,
+              html`<div
+                class="entity__artwork__prev"
+                style=${styleMap({ backgroundImage: this.prevThumbnail })}
+                @animationend=${(e: AnimationEvent) => {
+                  e.stopPropagation();
+                  this.clearPrevThumbnail(prevSeq);
+                }}
+              >
+                ${' '}
+              </div>`,
+            )
+          : ' '}
       </div>`;
     }
 
@@ -424,17 +533,26 @@ class MiniMediaPlayer extends LitElement {
   private syncArtwork(): void {
     const { picture, hasArtwork } = this.player;
     const needsColors = this.shouldExtractColors();
+    const wasHasArtwork = this._wasHasArtwork;
+    this._wasHasArtwork = hasArtwork;
 
     if (!picture) {
       this._artworkKey = undefined;
-      this._fadeArtwork = false;
-      this.thumbnail = '';
+      this.clearFadeArtwork();
+      this.clearPrevThumbnail();
       this.foregroundColor = '';
-      this.backgroundColor = '';
+      if (this.thumbnail && this.config.artwork !== 'default') {
+        this.scheduleClearArtwork();
+      } else {
+        this.clearArtworkNow();
+      }
       return;
     }
 
     if (!hasArtwork) {
+      this._artworkKey = undefined;
+      this.clearFadeArtwork();
+      this.clearPrevThumbnail();
       if (!needsColors) {
         this.foregroundColor = '';
         this.backgroundColor = '';
@@ -448,24 +566,44 @@ class MiniMediaPlayer extends LitElement {
 
     const cached = getCachedArtwork(picture);
     if (cached && (!needsColors || cached.colors)) {
-      this.applyArtworkResult(cached.url, needsColors ? cached.colors : undefined, false);
+      this.applyArtworkResult(
+        cached.url,
+        needsColors ? cached.colors : undefined,
+        this.hasUpdated && !this.thumbnail,
+        wasHasArtwork,
+      );
       return;
+    }
+
+    if (!wasHasArtwork && this.thumbnail) {
+      this.clearPrevThumbnail();
+      this.clearArtworkNow();
+      this.foregroundColor = '';
     }
 
     void (async () => {
       const entry = cached || (await fetchAndCacheArtwork(picture));
       const colors = needsColors ? await extractAndCacheColors(picture, entry) : undefined;
       if (this._artworkKey !== targetKey) return;
-      this.applyArtworkResult(entry.url, colors, !this.thumbnail);
+      this.applyArtworkResult(entry.url, colors, !this.thumbnail, wasHasArtwork);
     })();
   }
 
-  private applyArtworkResult(artworkUrl: string, colors: [string, string] | undefined, fadeIn: boolean): void {
+  private applyArtworkResult(
+    artworkUrl: string,
+    colors: [string, string] | undefined,
+    fadeIn: boolean,
+    canCrossfade: boolean,
+  ): void {
+    this.cancelClearArtwork();
     const nextThumbnail = `url(${artworkUrl})`;
-    if (this.thumbnail && this.thumbnail !== nextThumbnail) {
+    if (canCrossfade && this.thumbnail && this.thumbnail !== nextThumbnail) {
+      this._prevArtworkSeq += 1;
       this.prevThumbnail = this.thumbnail;
+      this.prevBackgroundColor = this.backgroundColor;
+      this.schedulePrevThumbnailClear();
     }
-    this._fadeArtwork = fadeIn;
+    this.setFadeArtwork(fadeIn);
     this.thumbnail = nextThumbnail;
     [this.foregroundColor, this.backgroundColor] = colors || ['', ''];
   }
