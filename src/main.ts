@@ -34,7 +34,7 @@ import './components/powerstrip';
 import './components/mediaControls';
 
 import { UPDATE_PROPS, BREAKPOINT } from './const';
-import { HomeAssistant, MediaPlayerEntity } from './types';
+import { HomeAssistant, MediaPlayerEntity, MediaPlayerEntityState } from './types';
 import { MiniMediaPlayerBaseConfiguration, MiniMediaPlayerConfiguration } from './config/types';
 
 @customElement('mini-media-player')
@@ -349,7 +349,12 @@ class MiniMediaPlayer extends LitElement {
       </div>`;
     }
 
-    const active = !this.config.hide.icon_state && this.player.isActive;
+    const active =
+      !this.config.hide.icon_state &&
+      !this.player.isOff &&
+      !this.player.isStandby &&
+      !this.player.isUnavailable &&
+      this.player.state !== MediaPlayerEntityState.UNKNOWN;
     return html` <div class="entity__icon" ?color=${active}>
       <ha-state-icon
         .hass=${this.hass}
