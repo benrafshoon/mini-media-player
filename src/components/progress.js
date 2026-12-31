@@ -188,12 +188,16 @@ class MiniMediaPlayerProgress extends LitElement {
         bottom: 0;
         position: absolute;
         width: 0;
-        transition: height 0;
+        transition:
+          height 0s,
+          background-color var(--mmp-transition, 0.28s cubic-bezier(0.21, 0.61, 0.35, 1));
         z-index: 1;
         background-color: var(--mmp-accent-color);
       }
       .progress-bar.seeking {
-        transition: height .15s ease-out;
+        transition:
+          height .15s ease-out,
+          background-color var(--mmp-transition, 0.28s cubic-bezier(0.21, 0.61, 0.35, 1));
         height: calc(var(--mmp-progress-height) + 4px);
       }
       .mmp-progress[paused] .progress-bar {

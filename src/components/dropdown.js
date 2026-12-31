@@ -11,6 +11,7 @@ class MiniMediaPlayerDropdown extends LitElement {
       label: String,
       selected: String,
       id: String,
+      icon: Boolean,
       isOpen: Boolean,
     };
   }
@@ -40,22 +41,21 @@ class MiniMediaPlayerDropdown extends LitElement {
   renderTrigger(slotTrigger) {
     const onClick = slotTrigger ? nothing : this.toggleMenu;
     const slot = slotTrigger ? 'trigger' : nothing;
-    return this.icon ? html`
-      <ha-icon-button
-        slot=${slot}
-        class='mmp-dropdown__button icon'
-        .icon=${ICON.DROPDOWN}
-        @click=${onClick}>
-        <ha-icon .icon=${ICON.DROPDOWN}></ha-icon>
-      </ha-icon-button>
-    ` : html`
+    const currentLabel = this.selected || this.label;
+    if (!this.icon && currentLabel) this._lastLabel = currentLabel;
+    const displayLabel = this.icon ? (this._lastLabel || currentLabel || '') : (currentLabel || '');
+    return html`
       <mmp-button
         slot=${slot}
-        class='mmp-dropdown__button'
+        class="mmp-dropdown__button ${this.icon ? 'icon' : ''}"
         @click=${onClick}>
         <div>
-          <span class='mmp-dropdown__label ellipsis'>
-            ${this.selected || this.label}
+          <span class="mmp-dropdown__label-wrap" ?collapsed=${this.icon}>
+            <span class="mmp-dropdown__label-clip">
+              <span class='mmp-dropdown__label ellipsis'>
+                ${displayLabel}
+              </span>
+            </span>
           </span>
           <ha-icon class='mmp-dropdown__icon' .icon=${ICON.DROPDOWN}></ha-icon>
         </div>
@@ -211,18 +211,20 @@ class MiniMediaPlayerDropdown extends LitElement {
           font-size: 1em;
           justify-content: space-between;
           align-items: center;
-          height: calc(var(--mmp-unit) - 4px);
-          margin: 2px 0;
-          max-width: 100%;
-          min-width: 0;
-        }
-        .mmp-dropdown__button:not(.icon) {
-          width: 100%;
-          overflow: hidden;
-        }
-        .mmp-dropdown__button.icon {
           height: var(--mmp-unit);
           margin: 0;
+          max-width: 100%;
+          min-width: 0;
+          width: 100%;
+          overflow: hidden;
+          border-radius: 4px;
+          color: var(--mmp-text-color, var(--primary-text-color));
+          transition:
+            color var(--mmp-transition, 0.28s cubic-bezier(0.21, 0.61, 0.35, 1)),
+            border-radius var(--mmp-transition, 0.28s cubic-bezier(0.21, 0.61, 0.35, 1));
+        }
+        .mmp-dropdown__button.icon {
+          border-radius: 50%;
         }
         .mmp-dropdown__button > div {
           display: flex;
@@ -233,10 +235,26 @@ class MiniMediaPlayerDropdown extends LitElement {
           max-width: 100%;
           min-width: 0;
         }
+        .mmp-dropdown__label-wrap {
+          display: grid;
+          grid-template-columns: 1fr;
+          min-width: 0;
+          transition:
+            grid-template-columns var(--mmp-transition, 0.28s cubic-bezier(0.21, 0.61, 0.35, 1)),
+            opacity var(--mmp-transition, 0.28s cubic-bezier(0.21, 0.61, 0.35, 1));
+        }
+        .mmp-dropdown__label-wrap[collapsed] {
+          grid-template-columns: 0fr;
+          opacity: 0;
+        }
+        .mmp-dropdown__label-clip {
+          overflow: hidden;
+          min-width: 0;
+        }
         .mmp-dropdown__label {
           display: block;
-          min-width: 0;
-          max-width: 100%;
+          width: max-content;
+          max-width: var(--mmp-dropdown-label-max, 100%);
           text-align: left;
           text-transform: none;
         }
@@ -245,8 +263,7 @@ class MiniMediaPlayerDropdown extends LitElement {
           width: calc(var(--mmp-unit) * .6);
           min-width: calc(var(--mmp-unit) * .6);
         }
-        .mmp-dropdown[open] mmp-button ha-icon,
-        .mmp-dropdown[open] .mmp-dropdown__button.icon ha-icon {
+        .mmp-dropdown[open] mmp-button ha-icon {
           color: var(--mmp-accent-color);
           transform: rotate(180deg);
         }

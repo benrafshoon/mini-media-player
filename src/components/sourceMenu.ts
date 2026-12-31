@@ -53,9 +53,11 @@ export class MiniMediaPlayerSourceMenu extends LitElement {
       :host {
         max-width: 120px;
         min-width: var(--mmp-unit);
+        --mmp-dropdown-label-max: calc(120px - var(--mmp-unit));
       }
       :host([full]) {
         max-width: none;
+        --mmp-dropdown-label-max: none;
       }
     `;
   }

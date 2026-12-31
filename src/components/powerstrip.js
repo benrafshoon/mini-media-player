@@ -66,14 +66,27 @@ class MiniMediaPlayerPowerstrip extends LitElement {
         <span class="label ellipsis"> ${t(this.hass, 'state.unavailable', 'state.default.unavailable')} </span>
       `;
 
+    if (this.hasSource) this._lastSourcePlayer = this.player;
     return html`
       ${this.idle ? this.renderIdleView : ''}
       ${this.hasControls
         ? html` <mmp-media-controls .player=${this.player} .config=${this.config}> </mmp-media-controls> `
         : ''}
-      ${this.hasSource
-        ? html` <mmp-source-menu .player=${this.player} .icon=${this.sourceSize} ?full=${this.config.source === 'full'}>
-          </mmp-source-menu>`
+      ${!this.config.hide.source
+        ? html` <div
+            class="mmp-powerstrip__source"
+            ?collapsed=${!this.hasSource}
+            ?full=${this.config.source === 'full'}
+          >
+            <div class="mmp-powerstrip__source__inner" ?inert=${!this.hasSource}>
+              <mmp-source-menu
+                .player=${this._lastSourcePlayer || this.player}
+                .icon=${this.sourceSize}
+                ?full=${this.config.source === 'full'}
+              >
+              </mmp-source-menu>
+            </div>
+          </div>`
         : ''}
       ${this.hasSoundMode
         ? html` <mmp-sound-menu
@@ -138,13 +151,36 @@ class MiniMediaPlayerPowerstrip extends LitElement {
           line-height: initial;
           justify-content: flex-end;
         }
-        mmp-source-menu,
+        .mmp-powerstrip__source {
+          display: grid;
+          grid-template-columns: 1fr;
+          min-width: 0;
+          max-width: 120px;
+          flex: 0 1 auto;
+          transition:
+            grid-template-columns var(--mmp-transition, 0.28s cubic-bezier(0.21, 0.61, 0.35, 1)),
+            opacity var(--mmp-transition, 0.28s cubic-bezier(0.21, 0.61, 0.35, 1)),
+            visibility 0s linear 0s;
+        }
+        .mmp-powerstrip__source[collapsed] {
+          grid-template-columns: 0fr;
+          opacity: 0;
+          visibility: hidden;
+          pointer-events: none;
+          transition-delay: 0s, 0s, var(--mmp-transition-duration, 0.28s);
+        }
+        .mmp-powerstrip__source[full] {
+          max-width: 100%;
+        }
+        .mmp-powerstrip__source__inner {
+          overflow: hidden;
+          min-width: 0;
+        }
         mmp-sound-menu {
           min-width: 0;
           max-width: 120px;
           flex: 0 1 auto;
         }
-        mmp-source-menu[full],
         mmp-sound-menu[full] {
           max-width: 100%;
         }

@@ -11,7 +11,7 @@ const sharedStyle = css`
   }
   ha-icon-button {
     color: var(--mmp-text-color, var(--primary-text-color));
-    transition: color 0.25s;
+    transition: color var(--mmp-transition, 0.28s cubic-bezier(0.21, 0.61, 0.35, 1));
   }
   ha-icon-button[color] {
     color: var(--mmp-accent-color, var(--accent-color)) !important;

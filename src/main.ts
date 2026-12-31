@@ -38,6 +38,8 @@ import { UPDATE_PROPS, BREAKPOINT } from './const';
 import { HomeAssistant, MediaPlayerEntity, MediaPlayerEntityState } from './types';
 import { MiniMediaPlayerBaseConfiguration, MiniMediaPlayerConfiguration } from './config/types';
 
+const TRANSITION_FALLBACK_MS = 350;
+
 @customElement('mini-media-player')
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 class MiniMediaPlayer extends LitElement {
@@ -89,19 +91,21 @@ class MiniMediaPlayer extends LitElement {
   @state() private groupMgmtEntity?: MediaPlayerEntity;
   @state() private break = false;
   @state() private _resizeEntry?: ResizeObserverEntry;
-  @state() private _resizeTimer?: NodeJS.Timeout;
-  @state() private _idleTracker?: NodeJS.Timeout;
   private _ro?: ResizeObserver;
-  private _initialTimer?: NodeJS.Timeout;
-  private _fadeArtworkTimer?: NodeJS.Timeout;
-  private _prevThumbnailTimer?: NodeJS.Timeout;
-  private _clearArtworkTimer?: NodeJS.Timeout;
+  private _timers: Record<string, ReturnType<typeof setTimeout>> = {};
   private _overflowRaf?: number;
   private _artworkKey?: string;
+  private _lastObservedWidth?: number;
+  private _activePlayer?: MediaPlayerObject;
+  private _lastActiveBgHeight?: number;
+  private _progressAccentColor = '';
+  private _lastMediaInfo: { text: string; prefix: string; attr: string }[] = [];
   private prevBackgroundColor = '';
   private _prevArtworkSeq = 0;
   private _wasHasArtwork = false;
   @state() private _fadeArtwork = false;
+  @state() private _frozenArtworkHeight?: number;
+  @state() private _progressPlayer?: MediaPlayerObject;
 
   public static async getConfigElement() {
     await import('./editor');
@@ -134,8 +138,18 @@ class MiniMediaPlayer extends LitElement {
   }
 
   protected willUpdate(changedProps: PropertyValues): void {
-    if (this.player && (changedProps.has('player') || changedProps.has('config'))) {
+    if (!this.player) return;
+    if (changedProps.has('player') || changedProps.has('config') || changedProps.has('idle')) {
+      if (this.player.isActive) {
+        this._activePlayer = this.player;
+      }
+      const items = this.player.mediaInfo;
+      if (items.length > 0) this._lastMediaInfo = items;
+      this.syncProgress();
       this.syncArtwork();
+    }
+    if (this.showProgress) {
+      this._progressAccentColor = this.effectiveForegroundColor;
     }
   }
 
@@ -152,41 +166,47 @@ class MiniMediaPlayer extends LitElement {
       this._ro.disconnect();
       this._ro = undefined;
     }
-    [
-      this._resizeTimer,
-      this._initialTimer,
-      this._fadeArtworkTimer,
-      this._prevThumbnailTimer,
-      this._clearArtworkTimer,
-      this._idleTracker,
-    ].forEach((timer) => {
-      if (timer) clearTimeout(timer);
-    });
+    Object.keys(this._timers).forEach((key) => this.cancelTimer(key));
     if (this._overflowRaf !== undefined) {
       window.cancelAnimationFrame(this._overflowRaf);
       this._overflowRaf = undefined;
     }
-    this._resizeTimer = undefined;
-    this._initialTimer = undefined;
-    this._fadeArtworkTimer = undefined;
-    this._prevThumbnailTimer = undefined;
-    this._clearArtworkTimer = undefined;
-    this._idleTracker = undefined;
+  }
+
+  private scheduleTimer(key: string, fn: () => void, ms: number): void {
+    this.cancelTimer(key);
+    this._timers[key] = setTimeout(() => {
+      delete this._timers[key];
+      fn();
+    }, ms);
+  }
+
+  private cancelTimer(key: string): void {
+    if (this._timers[key]) {
+      clearTimeout(this._timers[key]);
+      delete this._timers[key];
+    }
   }
 
   private connectResizeObserver(): void {
     this._ro = new ResizeObserver((entries: ResizeObserverEntry[]) => {
       entries.forEach((entry) => {
+        const width = entry.contentRect.width;
+        if (this._lastObservedWidth === width) return;
+        this._lastObservedWidth = width;
         window.requestAnimationFrame(() => {
           if (this.config.info === 'scroll') this.computeOverflow();
-          if (!this._resizeTimer) {
+          if (!this._timers.resize) {
             this.computeRect(entry);
-            this._resizeTimer = setTimeout(() => {
-              this._resizeTimer = undefined;
-              if (this._resizeEntry) {
-                this.computeRect(this._resizeEntry);
-              }
-            }, 250);
+            this.scheduleTimer(
+              'resize',
+              () => {
+                if (this._resizeEntry) {
+                  this.computeRect(this._resizeEntry);
+                }
+              },
+              250,
+            );
           }
           this._resizeEntry = entry;
         });
@@ -199,10 +219,13 @@ class MiniMediaPlayer extends LitElement {
     this.computeRect(this);
     this.connectResizeObserver();
 
-    this._initialTimer = setTimeout(() => {
-      this.initial = false;
-      this._initialTimer = undefined;
-    }, 250);
+    this.scheduleTimer(
+      'initial',
+      () => {
+        this.initial = false;
+      },
+      250,
+    );
     this.edit = this.config.speaker_group.expanded || false;
   }
 
@@ -227,7 +250,7 @@ class MiniMediaPlayer extends LitElement {
         content=${this.player.content}
       >
         <div class="mmp__bg">${this.renderBackground()} ${this.renderArtworkLayer()}</div>
-        <div class="mmp-player">
+        <div class="mmp-player" @transitionend=${this.handlePlayerTransitionEnd}>
           <div class="mmp-player__core flex" ?inactive=${this.player.idle}>
             ${this.renderIcon()}
             <div class="entity__info">${this.renderEntityName()} ${this.renderMediaInfo()}</div>
@@ -243,10 +266,18 @@ class MiniMediaPlayer extends LitElement {
             </mmp-powerstrip>
           </div>
           <div class="mmp-player__adds">
-            ${!config.collapse && this.player.isActive
+            ${!config.collapse
         ? html`
-                  <mmp-media-controls .player=${this.player} .config=${config} .break=${this.break}>
-                  </mmp-media-controls>
+                  <div class=${classMap({ 'mmp-player__controls': true, '--collapsed': !this.player.isActive })}>
+                    <div class="mmp-player__controls__inner" ?inert=${!this.player.isActive}>
+                      <mmp-media-controls
+                        .player=${this._activePlayer || this.player}
+                        .config=${config}
+                        .break=${this.break}
+                      >
+                      </mmp-media-controls>
+                    </div>
+                  </div>
                 `
         : ''}
             <mmp-shortcuts .player=${this.player} .shortcuts=${config.shortcuts}> </mmp-shortcuts>
@@ -262,11 +293,20 @@ class MiniMediaPlayer extends LitElement {
             </mmp-group-list>
           </div>
         </div>
-        <div class="mmp__container">
-          ${this.player.isActive && this.player.hasProgress
+        <div
+          class=${classMap({
+            mmp__container: true,
+            '--hidden': !this.showProgress,
+          })}
+          style=${styleMap(
+            !this.showProgress && this._progressAccentColor ? { '--mmp-accent-color': this._progressAccentColor } : {},
+          )}
+          @transitionend=${this.handleProgressTransitionEnd}
+        >
+          ${this._progressPlayer
         ? html`
                 <mmp-progress
-                  .player=${this.player}
+                  .player=${this._progressPlayer}
                   .showTime=${!this.config.hide.runtime}
                   .showRemainingTime=${!this.config.hide.runtime_remaining}
                 >
@@ -297,10 +337,7 @@ class MiniMediaPlayer extends LitElement {
 
   private clearFadeArtwork(e?: Event): void {
     if (e && e.target !== e.currentTarget) return;
-    if (this._fadeArtworkTimer) {
-      clearTimeout(this._fadeArtworkTimer);
-      this._fadeArtworkTimer = undefined;
-    }
+    this.cancelTimer('fadeArtwork');
     if (this._fadeArtwork) this._fadeArtwork = false;
   }
 
@@ -308,18 +345,12 @@ class MiniMediaPlayer extends LitElement {
     this.clearFadeArtwork();
     if (!fadeIn) return;
     this._fadeArtwork = true;
-    const delay = this.config.artwork === 'default' ? 350 : 600;
-    this._fadeArtworkTimer = setTimeout(() => {
-      this.clearFadeArtwork();
-    }, delay);
+    this.scheduleTimer('fadeArtwork', () => this.clearFadeArtwork(), TRANSITION_FALLBACK_MS);
   }
 
   private clearPrevThumbnail(seq?: number): void {
     if (seq !== undefined && seq !== this._prevArtworkSeq) return;
-    if (this._prevThumbnailTimer) {
-      clearTimeout(this._prevThumbnailTimer);
-      this._prevThumbnailTimer = undefined;
-    }
+    this.cancelTimer('prevThumbnail');
     if (this.prevThumbnail) {
       this.prevThumbnail = '';
       this.prevBackgroundColor = '';
@@ -327,48 +358,91 @@ class MiniMediaPlayer extends LitElement {
   }
 
   private schedulePrevThumbnailClear(): void {
-    if (this._prevThumbnailTimer) clearTimeout(this._prevThumbnailTimer);
     const delay = this.config.artwork === 'material' ? 1100 : 600;
     const seq = this._prevArtworkSeq;
-    this._prevThumbnailTimer = setTimeout(() => {
-      this.clearPrevThumbnail(seq);
-    }, delay);
+    this.scheduleTimer('prevThumbnail', () => this.clearPrevThumbnail(seq), delay);
   }
 
-  private cancelClearArtwork(): void {
-    if (this._clearArtworkTimer) {
-      clearTimeout(this._clearArtworkTimer);
-      this._clearArtworkTimer = undefined;
+  private unfreezeArtwork(): void {
+    this.cancelTimer('unfreezeArtwork');
+    if (this._frozenArtworkHeight && this.player?.hasArtwork) {
+      this._frozenArtworkHeight = undefined;
     }
   }
 
-  private clearArtworkNow(): void {
-    this.cancelClearArtwork();
+  private handlePlayerTransitionEnd(e: TransitionEvent): void {
+    if (e.target !== e.currentTarget || !e.propertyName.startsWith('padding')) return;
+    this.unfreezeArtwork();
+  }
+
+  private clearArtworkNow(preserveFrozen = false): void {
+    this.cancelTimer('clearArtwork');
     this.thumbnail = '';
     this.backgroundColor = '';
+    if (!preserveFrozen) {
+      this.cancelTimer('unfreezeArtwork');
+      this._frozenArtworkHeight = undefined;
+    }
   }
 
   private scheduleClearArtwork(): void {
-    this.cancelClearArtwork();
-    this._clearArtworkTimer = setTimeout(() => {
-      this._clearArtworkTimer = undefined;
-      if (!this.player?.hasArtwork) this.clearArtworkNow();
-    }, 600);
+    this.scheduleTimer(
+      'clearArtwork',
+      () => {
+        if (!this.player?.hasArtwork) this.clearArtworkNow();
+      },
+      TRANSITION_FALLBACK_MS,
+    );
   }
 
   private handleArtworkTransitionEnd(e: TransitionEvent): void {
     if (e.target !== e.currentTarget || e.propertyName !== 'opacity') return;
-    if (!this.player?.hasArtwork && this._clearArtworkTimer) {
+    if (!this.player?.hasArtwork && this._timers.clearArtwork) {
       this.clearArtworkNow();
     }
+  }
+
+  private get showProgress(): boolean {
+    return Boolean(this.player?.isActive && this.player?.hasProgress);
+  }
+
+  private clearProgress(): void {
+    this.cancelTimer('clearProgress');
+    if (!this.showProgress) {
+      this._progressPlayer = undefined;
+      this._progressAccentColor = '';
+    }
+  }
+
+  private syncProgress(): void {
+    this.cancelTimer('clearProgress');
+    if (this.showProgress) {
+      this._progressPlayer = this.player;
+    } else if (this._progressPlayer) {
+      if (this.initial) this.clearProgress();
+      else this.scheduleTimer('clearProgress', () => this.clearProgress(), TRANSITION_FALLBACK_MS);
+    }
+  }
+
+  private handleProgressTransitionEnd(e: TransitionEvent): void {
+    if (e.target !== e.currentTarget || e.propertyName !== 'opacity') return;
+    if (this._timers.clearProgress) this.clearProgress();
   }
 
   renderArtworkLayer(): TemplateResult | undefined {
     if (!this.thumbnail || this.config.artwork === 'default') return;
     const prevSeq = this._prevArtworkSeq;
+    const frozenStyle = this._frozenArtworkHeight
+      ? {
+          height: `${this._frozenArtworkHeight}px`,
+          bottom: 'auto',
+          '--mmp-artwork-size': `${this._frozenArtworkHeight}px`,
+        }
+      : {};
 
     return html`<div
       class=${classMap({ mmp__artwork: true, '--fade-in': this._fadeArtwork })}
+      style=${styleMap(frozenStyle)}
       @animationend=${this.clearFadeArtwork}
       @transitionend=${this.handleArtworkTransitionEnd}
     >
@@ -484,21 +558,23 @@ class MiniMediaPlayer extends LitElement {
     if (this.config.hide.info) return;
     const items = this.player.mediaInfo;
 
-    return html` <div
-      class="entity__info__media"
-      ?short=${this.config.info === 'short' || !this.player.isActive}
-      ?short-scroll=${this.config.info === 'scroll'}
-      ?scroll=${this.overflow}
-      style="animation-duration: ${this.overflow}s;"
-    >
-      ${this.config.info === 'scroll'
-        ? html` <div>
-            <div class="marquee">
-              ${items.map((i) => html`<span class=${`attr__${i.attr}`}>${i.prefix + i.text}</span>`)}
-            </div>
-          </div>`
-        : ''}
-      ${items.map((i) => html`<span class=${`attr__${i.attr}`}>${i.prefix + i.text}</span>`)}
+    return html`<div class=${classMap({ 'entity__info__media-wrap': true, '--collapsed': items.length === 0 })}>
+      <div
+        class="entity__info__media"
+        ?short=${this.config.info === 'short' || !this.player.isActive}
+        ?short-scroll=${this.config.info === 'scroll'}
+        ?scroll=${this.overflow}
+        style="animation-duration: ${this.overflow}s;"
+      >
+        ${this.config.info === 'scroll'
+          ? html` <div>
+              <div class="marquee">
+                ${this._lastMediaInfo.map((i) => html`<span class=${`attr__${i.attr}`}>${i.prefix + i.text}</span>`)}
+              </div>
+            </div>`
+          : ''}
+        ${this._lastMediaInfo.map((i) => html`<span class=${`attr__${i.attr}`}>${i.prefix + i.text}</span>`)}
+      </div>
     </div>`;
   }
 
@@ -510,11 +586,16 @@ class MiniMediaPlayer extends LitElement {
     return;
   }
 
+  private get effectiveForegroundColor(): string {
+    return (
+      this.foregroundColor ||
+      (this.config.artwork === 'material' && this.player.hasArtwork && this.thumbnail ? 'var(--mmp-base-color)' : '')
+    );
+  }
+
   computeStyles(): DirectiveResult<typeof StyleMapDirective> {
     const { scale } = this.config;
-    const foreground = this.foregroundColor
-      || (this.config.artwork === 'material' && this.player.hasArtwork && this.thumbnail
-        ? 'var(--mmp-base-color)' : '');
+    const foreground = this.effectiveForegroundColor;
     return styleMap({
       ...(scale && { '--mmp-unit': `${40 * scale}px` }),
       ...(foreground &&
@@ -535,6 +616,22 @@ class MiniMediaPlayer extends LitElement {
     const needsColors = this.shouldExtractColors();
     const wasHasArtwork = this._wasHasArtwork;
     this._wasHasArtwork = hasArtwork;
+
+    if (wasHasArtwork && !hasArtwork && this.config.artwork === 'material') {
+      this.cancelTimer('unfreezeArtwork');
+      const bgHeight = this.shadowRoot?.querySelector('.mmp__bg')?.getBoundingClientRect().height || undefined;
+      this._frozenArtworkHeight = bgHeight;
+      if (bgHeight) this._lastActiveBgHeight = bgHeight;
+    } else if (!wasHasArtwork && hasArtwork && this.config.artwork === 'material' && !this.initial) {
+      const targetHeight = this._lastActiveBgHeight || this.estimateExpandedHeight();
+      if (targetHeight) {
+        this._frozenArtworkHeight = targetHeight;
+        this.scheduleTimer('unfreezeArtwork', () => this.unfreezeArtwork(), TRANSITION_FALLBACK_MS);
+      }
+    } else if ((hasArtwork && !this._timers.unfreezeArtwork) || this.config.artwork !== 'material') {
+      this.cancelTimer('unfreezeArtwork');
+      this._frozenArtworkHeight = undefined;
+    }
 
     if (!picture) {
       this._artworkKey = undefined;
@@ -577,7 +674,7 @@ class MiniMediaPlayer extends LitElement {
 
     if (!wasHasArtwork && this.thumbnail) {
       this.clearPrevThumbnail();
-      this.clearArtworkNow();
+      this.clearArtworkNow(true);
       this.foregroundColor = '';
     }
 
@@ -595,7 +692,7 @@ class MiniMediaPlayer extends LitElement {
     fadeIn: boolean,
     canCrossfade: boolean,
   ): void {
-    this.cancelClearArtwork();
+    this.cancelTimer('clearArtwork');
     const nextThumbnail = `url(${artworkUrl})`;
     if (canCrossfade && this.thumbnail && this.thumbnail !== nextThumbnail) {
       this._prevArtworkSeq += 1;
@@ -644,17 +741,41 @@ class MiniMediaPlayer extends LitElement {
       return;
     }
 
-    if (this._idleTracker) clearTimeout(this._idleTracker);
     const diff = (Date.now() - new Date(this.player.updatedAt).getTime()) / 1000;
-    this._idleTracker = setTimeout(() => {
-      this.idle = this.player.checkIdleAfter(delay);
-      this.player.idle = this.idle;
-      this._idleTracker = undefined;
-    }, (delay * 60 - diff) * 1000);
+    this.scheduleTimer(
+      'idle',
+      () => {
+        this.idle = this.player.checkIdleAfter(delay);
+        this.player.idle = this.idle;
+      },
+      (delay * 60 - diff) * 1000,
+    );
   }
 
   public getCardSize(): number {
     return this.config.collapse ? 1 : 2;
+  }
+
+  private estimateExpandedHeight(): number | undefined {
+    const coreH = this.shadowRoot?.querySelector('.mmp-player__core')?.getBoundingClientRect().height || 0;
+    if (!coreH) return undefined;
+    const adds = this.shadowRoot?.querySelector('.mmp-player__adds');
+    let addsH = 0;
+    if (adds) {
+      Array.from(adds.children).forEach((child) => {
+        const el = child as HTMLElement;
+        if (el.classList.contains('mmp-player__controls')) {
+          addsH += (el.querySelector('mmp-media-controls') as HTMLElement | null)?.offsetHeight || 0;
+        } else {
+          addsH += el.offsetHeight;
+        }
+      });
+    }
+    const hasRuntime = !this.config.hide.runtime && this.player.hasProgress;
+    let bottomPad = 16;
+    if (hasRuntime) bottomPad = this.config.group ? 28 : 32;
+    else if (this.player.hasProgress && this.config.group) bottomPad = 10;
+    return coreH + addsH + 16 + bottomPad;
   }
 
   private shouldExtractColors(): boolean {

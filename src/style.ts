@@ -28,6 +28,8 @@ const style = css`
     --mmp-artwork-opacity: var(--mini-media-player-artwork-opacity, 1);
     --mmp-progress-height: var(--mini-media-player-progress-height, 6px);
     --mmp-border-radius: var(--ha-card-border-radius, 12px);
+    --mmp-transition-duration: 0.28s;
+    --mmp-transition: var(--mmp-transition-duration) cubic-bezier(0.21, 0.61, 0.35, 1);
     --mdc-theme-primary: var(--mmp-text-color);
     --mdc-theme-on-primary: var(--mmp-text-color);
     --paper-checkbox-unchecked-color: var(--mmp-text-color);
@@ -82,6 +84,7 @@ const style = css`
     padding: 0;
     position: relative;
     color: inherit;
+    transition: color var(--mmp-transition);
     font-size: calc(var(--mmp-unit) * 0.35);
     --mdc-icon-button-size: calc(var(--mmp-unit));
     --ha-icon-button-size: calc(var(--mmp-unit));
@@ -109,8 +112,14 @@ const style = css`
     width: 100%;
     position: absolute;
     pointer-events: none;
+    transition: opacity calc(var(--mmp-transition-duration) * 0.65) cubic-bezier(0.21, 0.61, 0.35, 1)
+      calc(var(--mmp-transition-duration) * 0.35);
     -webkit-transform: translateZ(0);
     transform: translateZ(0);
+  }
+  .mmp__container.--hidden {
+    opacity: 0;
+    transition: opacity calc(var(--mmp-transition-duration) * 0.4) ease-out 0s;
   }
   ha-card:before {
     content: '';
@@ -118,8 +127,11 @@ const style = css`
     transition: padding-top 0.5s cubic-bezier(0.21, 0.61, 0.35, 1);
     will-change: padding-top;
   }
-  ha-card.--initial:before,
-  ha-card.--initial .mmp-player {
+  ha-card.--initial {
+    --mmp-transition-duration: 0s;
+    --mmp-transition: 0s;
+  }
+  ha-card.--initial:before {
     transition: none;
   }
   header {
@@ -149,14 +161,14 @@ const style = css`
     position: absolute;
     inset: 0;
     opacity: 0;
-    transition: opacity 0.5s cubic-bezier(0.21, 0.61, 0.35, 1);
+    transition: opacity var(--mmp-transition);
     will-change: opacity;
   }
   ha-card.--has-artwork .mmp__artwork {
     opacity: var(--mmp-artwork-opacity);
   }
   .mmp__artwork.--fade-in {
-    animation: fade-in 0.5s cubic-bezier(0.21, 0.61, 0.35, 1);
+    animation: fade-in var(--mmp-transition);
   }
   .mmp__artwork__layer {
     position: absolute;
@@ -167,7 +179,7 @@ const style = css`
   }
   ha-card[artwork='material'] .mmp__artwork .cover {
     height: 100%;
-    width: 100cqh;
+    width: var(--mmp-artwork-size, 100cqh);
     right: 0;
     left: unset;
   }
@@ -183,8 +195,8 @@ const style = css`
     right: 0;
     left: 0;
     height: 100%;
-    -webkit-mask-image: linear-gradient(to left, transparent 0, black 100cqh, black 100%);
-    mask-image: linear-gradient(to left, transparent 0, black 100cqh, black 100%);
+    -webkit-mask-image: linear-gradient(to left, transparent 0, black var(--mmp-artwork-size, 100cqh), black 100%);
+    mask-image: linear-gradient(to left, transparent 0, black var(--mmp-artwork-size, 100cqh), black 100%);
   }
   .cover,
   .cover:before {
@@ -222,9 +234,8 @@ const style = css`
     box-sizing: border-box;
     position: relative;
     padding: 16px;
-    transition: padding 0.25s ease-out;
+    transition: padding var(--mmp-transition);
     width: 100%;
-    will-change: padding;
   }
   .flex {
     display: flex;
@@ -288,7 +299,9 @@ const style = css`
     position: relative;
     text-align: center;
     will-change: border-color;
-    transition: border-color 0.25s ease-out;
+    transition:
+      border-color var(--mmp-transition),
+      color var(--mmp-transition);
   }
   ha-card.--rtl .entity__artwork,
   ha-card.--rtl .entity__icon {
@@ -313,17 +326,36 @@ const style = css`
     line-height: calc(var(--mmp-unit) / 2);
     color: var(--mmp-text-color);
     font-weight: var(--mmp-name-font-weight);
+    transition: color var(--mmp-transition);
+  }
+  .entity__info__media-wrap {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition:
+      grid-template-rows var(--mmp-transition),
+      opacity var(--mmp-transition);
+  }
+  .entity__info__media-wrap.--collapsed {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  .entity__info__media-wrap > .entity__info__media {
+    min-height: 0;
+    overflow: hidden;
   }
   .entity__info__media {
     color: var(--secondary-text-color);
     max-height: 6em;
     word-break: break-word;
     opacity: var(--mmp-info-opacity);
-    transition: color 0.5s;
+    transition:
+      color var(--mmp-transition),
+      opacity var(--mmp-transition);
     -webkit-text-size-adjust: 100%;
   }
   .entity__info__media[short] {
     max-height: calc(var(--mmp-unit) / 2);
+    line-height: calc(var(--mmp-unit) / 2);
     overflow: hidden;
   }
   .attr__app_name {
@@ -336,7 +368,7 @@ const style = css`
   .mmp-player__core[inactive] .entity__info__media {
     color: var(--mmp-text-color);
     font-size: calc(var(--mmp-unit) * 0.3);
-    line-height: calc(var(--mmp-unit) * 0.4);
+    line-height: calc(var(--mmp-unit) / 2);
     max-width: 200px;
     opacity: 0.5;
   }
@@ -385,6 +417,32 @@ const style = css`
     margin-left: calc(var(--mmp-unit) * 1.2);
     position: relative;
   }
+  .mmp-player__controls {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition:
+      grid-template-rows var(--mmp-transition),
+      opacity calc(var(--mmp-transition-duration) * 0.72) ease-out calc(var(--mmp-transition-duration) * 0.25),
+      visibility 0s linear 0s;
+  }
+  .mmp-player__controls.--collapsed {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      grid-template-rows var(--mmp-transition),
+      opacity calc(var(--mmp-transition-duration) * 0.45) ease-out 0s,
+      visibility 0s linear var(--mmp-transition-duration);
+  }
+  .mmp-player__controls__inner {
+    overflow: hidden;
+    min-height: 0;
+    transition: transform var(--mmp-transition);
+  }
+  .mmp-player__controls.--collapsed .mmp-player__controls__inner {
+    transform: translateY(-4px);
+  }
   ha-card.--rtl .mmp-player__adds {
     margin-left: auto;
     margin-right: calc(var(--mmp-unit) * 1.2);
@@ -420,7 +478,7 @@ const style = css`
   ha-card.--responsive.--rtl .mmp-player__adds {
     margin-right: 0;
   }
-  ha-card.--responsive .mmp-player__adds > mmp-media-controls {
+  ha-card.--responsive .mmp-player__adds mmp-media-controls {
     padding: 0;
   }
   ha-card.--progress .mmp-player {

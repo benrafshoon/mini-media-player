@@ -70,6 +70,8 @@ const UPDATE_PROPS = [
   'thumbnail',
   'prevThumbnail',
   '_fadeArtwork',
+  '_frozenArtworkHeight',
+  '_progressPlayer',
   'edit',
   'idle',
   'backgroundColor',
